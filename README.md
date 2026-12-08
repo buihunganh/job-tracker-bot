@@ -1,24 +1,24 @@
 # Job Tracker Bot
 
-Bot tự động cào tin tuyển dụng, lọc trùng qua Supabase và gửi thông báo tin mới qua Telegram. Chạy định kỳ bằng GitHub Actions.
+A bot that automatically scrapes job postings, deduplicates them via Supabase, and sends notifications about new postings to Telegram. Runs on a schedule with GitHub Actions.
 
-## Kiến trúc
+## Architecture
 
 ```
-GitHub Actions (cron) -> scraper -> database (Supabase, lọc trùng) -> notifier (Telegram)
+GitHub Actions (cron) -> scraper -> database (Supabase, deduplication) -> notifier (Telegram)
 ```
 
-## Cài đặt
+## Setup
 
 ```bash
 python -m venv venv
 venv\Scripts\activate        # Windows
 pip install -r requirements.txt
-cp .env.example .env         # rồi điền key thật
+cp .env.example .env         # then fill in your real keys
 python -m src.main
 ```
 
-## Test
+## Tests
 
 ```bash
 pytest
