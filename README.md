@@ -4,20 +4,22 @@ A Python bot that collects job postings, filters them using keywords stored in S
 
 ## Telegram dashboard
 
-Send `/dashboard` in the bot's configured private chat. The inline menu shows delivery counts, sent jobs in pages of five, and the current keyword lists.
+Open the bot in a private chat and send `/start` to subscribe. Each account has its own keywords and delivery history. Send `/dashboard` to see your jobs, or `/stop` to pause delivery.
 
 Under **Quản lý từ khóa**, use the add buttons and reply with a keyword, or tap **Xóa từ khóa** and select an entry from the list. The command shortcuts below also work.
 
 | Command | Action |
 |---|---|
-| `/dashboard` | Show totals for sent and pending jobs |
+| `/start` | Register or resume notifications |
+| `/stop` | Pause notifications |
+| `/dashboard` | Show your totals for sent and pending jobs |
 | `/recent` | Show recent jobs with links to the original listings |
 | `/list` | Show the include and exclude keyword lists |
 | `/add kế toán` | Add an include keyword |
 | `/exclude senior` | Add an exclude keyword |
 | `/remove senior` | Remove a word from both keyword lists |
 
-The Supabase Edge Function handles Telegram updates and checks the webhook secret and configured private chat. Keyword changes take effect when the Python workflow next reads the `keywords` table.
+The Supabase Edge Function checks the webhook secret and uses the Telegram sender ID to scope each command to that account. Keyword changes take effect on the next scheduled run.
 
 ## Verified demo
 
@@ -43,11 +45,10 @@ Telegram delivered this notification in the first run.
 ## Architecture
 
 ```text
-GitHub Actions (every 6 hours, or manually)
-  -> Read keywords from Supabase
-  -> Collect and filter listings
-  -> Insert new URLs into Supabase
-  -> Send pending jobs to Telegram
+GitHub Actions (every 2 hours, or manually)
+  -> Collect listings once using all subscribers' search terms
+  -> Filter listings and queue deliveries per subscriber
+  -> Send pending jobs to each subscriber's Telegram chat
   -> Mark confirmed deliveries as sent
 
 Telegram dashboard -> Supabase Edge Function -> Read jobs and manage keywords
@@ -76,7 +77,7 @@ python -m venv venv
 Copy-Item .env.example .env
 ```
 
-Fill in `SUPABASE_URL`, `SUPABASE_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` in `.env`. Set up the tables below and add at least one `include` keyword. Running the bot sends pending jobs to the configured chat.
+Fill in `SUPABASE_URL`, `SUPABASE_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` in `.env`. Set up the database below and apply the migrations. `TELEGRAM_CHAT_ID` identifies the existing account whose keywords and delivery history are imported on the first run. Running the bot sends pending jobs to active subscribers.
 
 ```powershell
 .\venv\Scripts\python.exe -m src.main
@@ -88,10 +89,13 @@ To run on GitHub, set the same four values as repository secrets, then select **
 
 | Table | Required schema |
 |---|---|
-| `jobs` | `url` as the text primary key, required text fields `title` and `source`, nullable text fields `company` and `location`, and a non-null `notified` boolean defaulting to `false` |
-| `keywords` | Required text fields `word` and `kind`, a composite primary key on `(word, kind)`, and `kind` limited to `include` or `exclude` |
+| `jobs` | `url` as the text primary key, required text fields `title` and `source`, nullable text fields `company` and `location`, a non-null `notified` boolean defaulting to `false`, and a non-null `created_at` timestamp with time zone defaulting to `now()` |
+| `keywords` | Original keyword list used for the one-time import |
+| `subscribers` | Telegram account, private chat, and subscription status |
+| `user_keywords` | Include and exclude keywords scoped to a subscriber |
+| `job_deliveries` | One delivery per subscriber and job URL, with the recorded send time |
 
-The bot uses a server-side Supabase key. Keep it in `.env` locally or in GitHub Actions secrets.
+Create the `jobs` table before applying the migrations in `supabase/migrations/`. The new tables are writable only through the trusted backend. Keep the server-side Supabase key in `.env` locally or in GitHub Actions secrets.
 
 ## Tests
 
@@ -109,4 +113,4 @@ deno test --lock=supabase/functions/telegram-bot/deno.lock supabase/functions/te
 
 ## Planned work
 
-- Add the remaining Python pipeline tests and the Supabase schema migration to the repository.
+- Add source-specific scraper tests.

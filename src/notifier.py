@@ -8,12 +8,11 @@ from src import config
 from src.scraper import Job, normalize_url
 
 
-def send_job(job: Job) -> None:
+def send_job(job: Job, chat_id: int) -> None:
     """Send one notification and raise if Telegram does not confirm delivery."""
     token = config.TELEGRAM_BOT_TOKEN
-    chat_id = config.TELEGRAM_CHAT_ID
-    if not token or not chat_id:
-        raise RuntimeError("Thiếu TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID")
+    if not token:
+        raise RuntimeError("Thiếu TELEGRAM_BOT_TOKEN")
 
     url = job["url"]
     if not normalize_url(url):
