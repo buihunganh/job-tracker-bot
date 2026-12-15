@@ -7,6 +7,7 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
+from html import unescape
 from typing import TypedDict
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -19,8 +20,11 @@ USER_AGENT = "job-tracker-bot"
 
 VIECLAM24H = "https://vieclam24h.vn"
 ITVIEC = "https://itviec.com"
+CAREERLINK = "https://www.careerlink.vn"
 WWR_FEED = "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss"
 REMOTE_OK_API = "https://remoteok.com/api"
+JOBICY = "https://jobicy.com"
+JOBICY_API = f"{JOBICY}/api/jobs?count=50&geo=anywhere,vietnam"
 TRACKING_PARAMS = {"open_from", "search_id", "lab_feature"}
 ITVIEC_SKILL_SLUGS = {".net": ".net", "c#": "csharp", "c++": "c++"}
 
@@ -150,6 +154,27 @@ def parse_itviec(html: bytes) -> list[Job]:
     return jobs
 
 
+def parse_careerlink(html: bytes) -> list[Job]:
+    soup = BeautifulSoup(html, "html.parser", from_encoding="utf-8")
+    jobs = []
+    for card in soup.select('[data-testid="job-result-row"]'):
+        link = card.select_one('a[data-split-view-job][href^="/tim-viec-lam/"]')
+        if link is None:
+            continue
+        company = card.select_one('a[href^="/viec-lam-cua/"]')
+        location = card.select_one("li:has(> svg.lucide-map-pin)")
+        job = _make_job(
+            "CareerLink",
+            urljoin(CAREERLINK, link["href"]),
+            link.get("title") or link.get_text(" ", strip=True),
+            company.get_text(" ", strip=True) if company else None,
+            location.get_text(" ", strip=True) if location else None,
+        )
+        if job:
+            jobs.append(job)
+    return jobs
+
+
 def parse_wwr(xml: bytes) -> list[Job]:
     channel = ET.fromstring(xml).find("channel")
     if channel is None:
@@ -191,6 +216,28 @@ def parse_remoteok(content: bytes) -> list[Job]:
     return jobs
 
 
+def parse_jobicy(content: bytes) -> list[Job]:
+    payload = json.loads(content)
+    rows = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Expected a Jobicy job list")
+
+    jobs = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        job = _make_job(
+            "Jobicy",
+            row.get("url"),
+            unescape(_clean(row.get("jobTitle"))),
+            unescape(_clean(row.get("companyName"))),
+            row.get("jobGeo"),
+        )
+        if job:
+            jobs.append(job)
+    return jobs
+
+
 def _fetch(session: requests.Session, url: str) -> requests.Response:
     response = session.get(url, timeout=(5, 15), allow_redirects=False)
     response.raise_for_status()
@@ -200,21 +247,29 @@ def _fetch(session: requests.Session, url: str) -> requests.Response:
 
 
 def fetch_all(keywords: Iterable[str]) -> list[Job]:
-    """Fetch each source once, except ITviec, which searches by keyword."""
+    """Collect listings from public feeds and keyword search pages."""
+    terms = dict.fromkeys(_clean(word).lower() for word in keywords)
+    terms.pop("", None)
     slugs = []
-    for word in keywords:
-        keyword = _clean(word).lower()
-        text = unicodedata.normalize("NFKD", keyword.replace("đ", "d"))
+    for word in terms:
+        text = unicodedata.normalize("NFKD", word.replace("đ", "d"))
         ascii_text = text.encode("ascii", errors="ignore").decode("ascii")
-        slug = ITVIEC_SKILL_SLUGS.get(keyword) or "-".join(re.findall(r"[a-z0-9]+", ascii_text))
+        slug = ITVIEC_SKILL_SLUGS.get(word) or "-".join(re.findall(r"[a-z0-9]+", ascii_text))
         if slug:
             slugs.append(slug)
 
+    careerlink_search = f"{CAREERLINK}/vieclam/tim-kiem-viec-lam"
+    careerlink_urls = [
+        f"{careerlink_search}?{urlencode({'keyword': word})}"
+        for word in terms
+    ]
     sources = (
         (VIECLAM24H, [f"{VIECLAM24H}/tim-kiem-viec-lam-nhanh"], parse_vieclam24h),
         (ITVIEC, [f"{ITVIEC}/it-jobs/{slug}" for slug in dict.fromkeys(slugs)], parse_itviec),
+        (CAREERLINK, careerlink_urls, parse_careerlink),
         ("https://weworkremotely.com", [WWR_FEED], parse_wwr),
         ("https://remoteok.com", [REMOTE_OK_API], parse_remoteok),
+        (JOBICY, [JOBICY_API], parse_jobicy),
     )
     jobs = {}
     with requests.Session() as session:

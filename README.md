@@ -1,77 +1,112 @@
 # Job Tracker Bot
 
-A bot that collects job postings from multiple job boards across all industries, filters them by your keywords, deduplicates them in Supabase (PostgreSQL), and sends new postings to Telegram. Keywords can be managed directly from Telegram.
+A Python bot that collects job postings, filters them using keywords stored in Supabase, and sends new matches to Telegram. It stores each normalized URL once and skips notifications already recorded as sent.
+
+## Telegram dashboard
+
+Send `/dashboard` in the bot's configured private chat. The inline menu shows delivery counts, sent jobs in pages of five, and the current keyword lists.
+
+Under **Quản lý từ khóa**, use the add buttons and reply with a keyword, or tap **Xóa từ khóa** and select an entry from the list. The command shortcuts below also work.
+
+| Command | Action |
+|---|---|
+| `/dashboard` | Show totals for sent and pending jobs |
+| `/recent` | Show recent jobs with links to the original listings |
+| `/list` | Show the include and exclude keyword lists |
+| `/add kế toán` | Add an include keyword |
+| `/exclude senior` | Add an exclude keyword |
+| `/remove senior` | Remove a word from both keyword lists |
+
+The Supabase Edge Function handles Telegram updates and checks the webhook secret and configured private chat. Keyword changes take effect when the Python workflow next reads the `keywords` table.
+
+## Verified demo
+
+On December 15, 2026, both GitHub Actions runs collected 146 listings and found 11 matches.
+
+| GitHub Actions run | Listings collected | Matches | New records | Telegram notifications |
+|---|---:|---:|---:|---:|
+| [First run](https://github.com/buihunganh/job-tracker-bot/actions/runs/49484833171) | 146 | 11 | 11 | 11 |
+| [Repeat run](https://github.com/buihunganh/job-tracker-bot/actions/runs/49485313995) | 146 | 11 | 0 | 0 |
+
+Telegram delivered this notification in the first run.
+
+> [We Work Remotely] Backend Engineer, Developer & End-user Experience Platform – Stripe – Anywhere in the World
+>
+> [Xem tin tuyển dụng](https://weworkremotely.com/remote-jobs/stripe-backend-engineer-developer-end-user-experience-platform)
 
 ## Features
 
-- **Multiple sources**: Vieclam24h and ITviec (Vietnam), We Work Remotely and Remote OK (remote)
-- **Keyword filtering**: match whole words or phrases in titles without case sensitivity, including Vietnamese diacritics. Exclusions also apply to locations, for example `only` in `US Only`.
-- **Deduplication**: the bot stores each normalized URL once and skips notifications already recorded as sent
-- **Fault tolerant**: if one source or keyword fails, the others keep running
-- **Telegram commands**: `/add`, `/exclude`, `/remove`, `/list` to manage keywords instantly
+- Match whole words or phrases in job titles without case sensitivity, including Vietnamese diacritics. Exclusions also apply to locations, so `only` can exclude `US Only`.
+- Check `robots.txt` before fetching listings and continue with available sources if a source fails.
+- Record delivery after Telegram confirms it. If Telegram accepts a message and recording the delivery fails, a later run can send it again.
 
 ## Architecture
 
+```text
+GitHub Actions (every 6 hours, or manually)
+  -> Read keywords from Supabase
+  -> Collect and filter listings
+  -> Insert new URLs into Supabase
+  -> Send pending jobs to Telegram
+  -> Mark confirmed deliveries as sent
+
+Telegram dashboard -> Supabase Edge Function -> Read jobs and manage keywords
 ```
-Scheduled job (GitHub Actions, every 6 hours)
-  scraper (4 sources) -> filter (keywords) -> database (Supabase, dedup) -> notifier (Telegram)
-                              ^
-                              | reads keywords
-                     keywords table (Supabase)
-                              ^
-                              | writes keywords
-Telegram commands -> Supabase Edge Function "telegram-bot" (webhook, always on)
-```
 
-| Part | Tech |
+## Sources
+
+| Source | How listings are collected |
 |---|---|
-| Scraper, filter, notifier | Python (`requests`, `BeautifulSoup`, `xml.etree`) |
-| Database | Supabase (PostgreSQL) |
-| Telegram commands | Supabase Edge Function (TypeScript / Deno) |
-| Scheduling | GitHub Actions (cron) |
+| Vieclam24h | First page of the public listings, filtered locally |
+| ITviec | Public search results for each keyword |
+| CareerLink | First page of public Vietnamese search results for each keyword |
+| We Work Remotely | Back-End Programming RSS feed |
+| Remote OK | Public JSON API |
+| Jobicy | Public JSON API queried with the `anywhere` and `vietnam` geographic filters |
 
-## Telegram commands
+In both demo runs, Vieclam24h returned HTTP 403 for `robots.txt` and ITviec returned HTTP 403 for a keyword search. The bot skipped both sources and completed the runs using We Work Remotely and Remote OK. [Workflow log](https://github.com/buihunganh/job-tracker-bot/actions/runs/49485313995)
 
-| Command | Description |
-|---|---|
-| `/add <keyword>` | Add a keyword to search for |
-| `/exclude <word>` | Skip postings containing this word |
-| `/remove <word>` | Remove a keyword |
-| `/list` | Show current keywords |
+## Run locally
 
-Only the owner's chat (`TELEGRAM_CHAT_ID`) can run commands.
+Use Python 3.11 or later. For a new checkout on Windows, run these commands in PowerShell.
 
-## Status
-
-- [x] Project setup, Supabase project, Telegram bot, GitHub Actions workflow
-- [x] Scraper and keyword filter
-- [x] Database (Supabase)
-- [x] Telegram notifier
-- [x] Main pipeline
-- [ ] Telegram commands (Edge Function)
-
-## Setup
-
-```bash
+```powershell
 python -m venv venv
-venv\Scripts\activate        # Windows
-pip install -r requirements.txt
-cp .env.example .env         # then fill in your real keys
-python -m src.main
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-Running the bot sends pending jobs to the configured Telegram chat. The bot records each delivery after Telegram confirms it. If Telegram accepts a message and the bot fails to record the delivery, a later run can send that message again.
+Fill in `SUPABASE_URL`, `SUPABASE_KEY`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_CHAT_ID` in `.env`. Set up the tables below and add at least one `include` keyword. Running the bot sends pending jobs to the configured chat.
 
-## Scraper
+```powershell
+.\venv\Scripts\python.exe -m src.main
+```
 
-Vieclam24h uses the first page of its public listings, and ITviec searches by keyword. We Work Remotely uses its Back-End Programming RSS feed, and Remote OK uses its public JSON API. The scraper checks `robots.txt` before fetching listings and keeps the original job links with tracking parameters removed.
+To run on GitHub, set the same four values as repository secrets, then select **Actions → Run Job Tracker Bot → Run workflow**.
 
 ## Database
 
-The bot uses the existing `jobs` table with `url` as its primary key and `notified` defaulting to `false`. The migration under `supabase/migrations/` creates `keywords` with the initial include and exclude lists. The Python client uses a server-side Supabase key.
+| Table | Required schema |
+|---|---|
+| `jobs` | `url` as the text primary key, required text fields `title` and `source`, nullable text fields `company` and `location`, and a non-null `notified` boolean defaulting to `false` |
+| `keywords` | Required text fields `word` and `kind`, a composite primary key on `(word, kind)`, and `kind` limited to `include` or `exclude` |
+
+The bot uses a server-side Supabase key. Keep it in `.env` locally or in GitHub Actions secrets.
 
 ## Tests
 
-```bash
-python -m pytest
+Run the Python scraper tests.
+
+```powershell
+.\venv\Scripts\python.exe -m pytest
 ```
+
+Run the webhook tests using Deno.
+
+```powershell
+deno test --lock=supabase/functions/telegram-bot/deno.lock supabase/functions/telegram-bot/handler_test.ts
+```
+
+## Planned work
+
+- Add the remaining Python pipeline tests and the Supabase schema migration to the repository.
