@@ -2,7 +2,7 @@ name: Run Job Tracker Bot
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # Mỗi 6 tiếng (giờ UTC)
+    - cron: "0 */2 * * *"   # Mỗi 2 tiếng (giờ UTC)
   workflow_dispatch:
 
 concurrency:
