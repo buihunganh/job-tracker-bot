@@ -1,5 +1,6 @@
 requests
 beautifulsoup4
+Protego==0.7.0
 supabase
 python-dotenv
 pytest
