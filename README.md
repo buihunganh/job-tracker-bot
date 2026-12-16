@@ -51,7 +51,8 @@ Telegram delivered this notification in the first run.
 ## Architecture
 
 ```text
-GitHub Actions (every 3 hours at 17 minutes past the hour UTC, or manually)
+Supabase Cron (every 3 hours at minute 17 UTC)
+  -> GitHub Actions (also available via Run workflow)
   -> Collect listings once using all subscribers' search terms
   -> Filter listings and queue deliveries per subscriber
   -> Send pending jobs to each subscriber's Telegram chat
@@ -60,6 +61,8 @@ GitHub Actions (every 3 hours at 17 minutes past the hour UTC, or manually)
 Telegram webhook -> Supabase Edge Function -> Manage subscriptions and list recent jobs
                                           -> FastAPI on Vercel -> Delivery counts and keyword CRUD
 ```
+
+The schedule in `supabase/cron/dispatch-job-tracker.sql` triggers GitHub Actions directly and reads `job_tracker_github_token` from Supabase Vault. The GitHub fine-grained token needs `Actions: Read and write` access to this repository.
 
 ## Sources
 
